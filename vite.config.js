@@ -33,7 +33,16 @@ function versionManifestPlugin() {
 }
 
 export default defineConfig({
-  plugins: [vue(), versionManifestPlugin()],
+  plugins: [
+    vue({
+      template: {
+        compilerOptions: {
+          isCustomElement: (tag) => tag === 'sync-group-configurator-v2'
+        }
+      }
+    }),
+    versionManifestPlugin()
+  ],
   base: './',
   build: {
     outDir: 'dist',

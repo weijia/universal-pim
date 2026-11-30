@@ -59,13 +59,26 @@
         </div>
       </div>
 
-      <!-- WebDAV 同步 -->
+      <!-- Connect V2 数据后端与同步 -->
       <div class="settings-section">
-        <h2 class="settings-title">WebDAV 同步</h2>
-        
+        <h2 class="settings-title">数据后端与同步</h2>
+        <p class="sensitive-setting-notice">
+          联系人、消息和设置三个数据库都会同步到所选数据后端，包括设置中保存的旧 WebDAV 密码和 Gitee Token。
+        </p>
+
+        <div v-if="appRepo" class="sync-configurator">
+          <sync-group-configurator-v2
+            app-id="universal-pim"
+            :repo.prop="appRepo"
+            @backend-added="handleDataBackendAdded"
+            @data-group-created="handleDataGroupCreated"
+          />
+        </div>
+        <p v-else class="sensitive-setting-notice">正在连接 ZenFS Config V2…</p>
+
         <div class="sync-status" :class="{ error: syncError }">
-          <span 
-            class="status-dot" 
+          <span
+            class="status-dot"
             :class="{
               success: syncStatus === 'synced',
               warning: syncStatus === 'syncing',
@@ -77,31 +90,11 @@
 
         <div class="setting-item">
           <div class="setting-info">
-            <h3>WebDAV 配置</h3>
-            <p>配置远程WebDAV服务器用于数据同步</p>
-          </div>
-          <button class="btn btn-primary" @click="openWebDAVModal">
-            {{ hasWebDAVConfig ? '修改配置' : '配置' }}
-          </button>
-        </div>
-
-        <div v-if="hasWebDAVConfig" class="setting-item">
-          <div class="setting-info">
-            <h3>测试连接</h3>
-            <p>验证WebDAV服务器连接是否正常</p>
-          </div>
-          <button class="btn btn-secondary" @click="testConnection" :disabled="testing">
-            {{ testing ? '测试中...' : '测试' }}
-          </button>
-        </div>
-
-        <div v-if="hasWebDAVConfig" class="setting-item">
-          <div class="setting-info">
             <h3>手动同步</h3>
-            <p>使用 universal-sync-v2 增量同步数据</p>
+            <p>通过 DataGroup 使用 universal-sync-v2 增量同步三个数据库</p>
           </div>
-          <button class="btn btn-primary" @click="syncNow" :disabled="syncService.isSyncing">
-            {{ syncService.isSyncing ? '同步中...' : '同步' }}
+          <button class="btn btn-primary" @click="syncNow" :disabled="syncState.isSyncing || !appRepo">
+            {{ syncState.isSyncing ? '同步中...' : '同步' }}
           </button>
         </div>
       </div>
@@ -175,80 +168,9 @@
           <p>一个通用的联系人与消息管理工具</p>
           <p style="margin-top: 12px; font-size: 13px; color: var(--text-secondary);">
             数据存储在本地浏览器中，使用PouchDB管理。<br />
-            使用 universal-sync-v2 + zen-fs-webdav 进行增量同步。
+            使用 universal-sync-v2 + ZenFS Config Connect V2 进行增量同步。
           </p>
         </div>
-      </div>
-    </div>
-
-    <!-- WebDAV 配置模态框 -->
-    <div v-if="showWebDAVModal" class="modal-overlay" @click.self="showWebDAVModal = false">
-      <div class="modal">
-        <div class="modal-header">
-          <h2 class="modal-title">WebDAV 同步配置</h2>
-          <button class="modal-close" @click="showWebDAVModal = false">&times;</button>
-        </div>
-
-        <div class="webdav-help">
-          <p>配置WebDAV服务器以启用远程数据同步功能。</p>
-          <p>配置名以 <code>webdav</code> 开头。</p>
-        </div>
-        
-        <form @submit.prevent="saveWebDAVConfig">
-          <div class="form-group">
-            <label>启用 WebDAV 同步</label>
-            <label class="toggle">
-              <input type="checkbox" v-model="webdavForm.enabled" />
-              <span class="toggle-slider"></span>
-            </label>
-          </div>
-          
-          <div class="form-group">
-            <label>WebDAV URL</label>
-            <input 
-              v-model="webdavForm.url" 
-              type="url" 
-              placeholder="https://your-server.com/dav/"
-            />
-          </div>
-          
-          <div class="form-group">
-            <label>用户名</label>
-            <input 
-              v-model="webdavForm.username" 
-              type="text" 
-              placeholder="username"
-            />
-          </div>
-          
-          <div class="form-group">
-            <label>密码</label>
-            <input 
-              v-model="webdavForm.password" 
-              type="password" 
-              placeholder="••••••••"
-            />
-          </div>
-
-          <div class="form-group">
-            <label>同步路径</label>
-            <input 
-              v-model="webdavForm.syncPath" 
-              type="text" 
-              placeholder="/app_data/universal-pim"
-            />
-            <small style="color: var(--text-secondary);">WebDAV 上的同步目录路径</small>
-          </div>
-
-          <div class="form-actions">
-            <button type="button" class="btn btn-secondary" @click="showWebDAVModal = false">
-              取消
-            </button>
-            <button type="submit" class="btn btn-primary" :disabled="saving">
-              {{ saving ? '保存中...' : '保存' }}
-            </button>
-          </div>
-        </form>
       </div>
     </div>
 
@@ -260,7 +182,7 @@
           <button class="modal-close" @click="showGiteeSyncModal = false">&times;</button>
         </div>
 
-        <div class="webdav-help">
+        <div class="config-help">
           <p>配置 Gitee 个人访问令牌以同步联系人和消息到 Gitee 仓库。</p>
           <p>在 Gitee <a href="https://gitee.com/profile/personal_access_tokens" target="_blank">个人设置</a> 中创建 Token。</p>
         </div>
@@ -436,8 +358,10 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, shallowRef, computed, onMounted, onUnmounted } from 'vue'
+import 'zen-fs-config-ui/web-component'
 import { syncService } from '../services/syncService'
+import { initStorage, refreshDataGroup } from '../services/storageService'
 import { giteeSyncService } from '../services/giteeSyncService'
 import { db } from '../services/db'
 import { useContactStore } from '../stores/contactStore'
@@ -454,31 +378,22 @@ const versionInfo = {
 const contactStore = useContactStore()
 const messageStore = useMessageStore()
 
-const showWebDAVModal = ref(false)
 const showGiteeSyncModal = ref(false)
 const showGiteeImportModal = ref(false)
 const showRenameTagModal = ref(false)
 const showMergeTagModal = ref(false)
-const testing = ref(false)
-const syncing = ref(false)
 const saving = ref(false)
 const giteePushing = ref(false)
 const giteeSyncProgress = ref(null)
+const appRepo = shallowRef(null)
+const syncState = ref(syncService.getSyncStatus())
 const lastSyncTime = ref(null)
 const syncError = ref(null)
 const remoteOverview = ref(null)
 const availableYears = ref([])
-const webdavConfig = ref({ url: '', username: '', password: '', enabled: false, syncPath: '/app_data/universal-pim' })
+let removeSyncListener = null
 
 const giteeSyncConfig = ref({ token: '', repo: '', path: 'data/universal-pim/', branch: 'master' })
-
-const webdavForm = ref({
-  enabled: false,
-  url: '',
-  username: '',
-  password: '',
-  syncPath: '/app_data/universal-pim'
-})
 
 const giteeSyncForm = ref({
   token: '',
@@ -497,10 +412,6 @@ const editingTagName = ref('')
 const newTagName = ref('')
 const mergingTagName = ref('')
 const targetTagName = ref('')
-
-const hasWebDAVConfig = computed(() =>
-  webdavConfig.value.url && webdavConfig.value.url.trim() !== ''
-)
 
 const hasGiteeSyncConfig = computed(() =>
   giteeSyncConfig.value.token && giteeSyncConfig.value.token.trim() !== '' &&
@@ -523,13 +434,13 @@ const allTags = computed(() => {
 })
 
 const syncStatus = computed(() => {
-  if (syncService.isSyncing) return 'syncing'
+  if (syncState.value.isSyncing) return 'syncing'
   if (lastSyncTime.value) return 'synced'
   return 'idle'
 })
 
 const syncStatusText = computed(() => {
-  if (syncService.isSyncing) return '同步中...'
+  if (syncState.value.isSyncing) return '同步中...'
   if (lastSyncTime.value) {
     return `上次同步: ${new Date(lastSyncTime.value).toLocaleString('zh-CN')}`
   }
@@ -537,71 +448,44 @@ const syncStatusText = computed(() => {
 })
 
 onMounted(async () => {
-  // 确保 db 已初始化
   await db.init()
-  
-  webdavConfig.value = await syncService.getWebDAVConfig()
-  
-  // 加载 Gitee 同步配置
-  console.log('[Settings] Loading Gitee sync config...')
+
+  syncState.value = syncService.getSyncStatus()
+  syncError.value = syncState.value.lastError
+  lastSyncTime.value = syncState.value.lastSyncTime
+  removeSyncListener = syncService.addListener((status) => {
+    syncState.value = status
+    if (status.lastSyncTime) lastSyncTime.value = status.lastSyncTime
+    syncError.value = status.lastError
+  })
+
+  try {
+    const { repo } = await initStorage()
+    appRepo.value = repo
+  } catch (error) {
+    syncError.value = `Connect V2 初始化失败：${error.message || String(error)}`
+  }
+
   const giteeSyncCfg = await giteeSyncService.getGiteeConfig(db)
-  console.log('[Settings] Gitee sync config loaded:', giteeSyncCfg)
   giteeSyncConfig.value = giteeSyncCfg
-  
-  // 如果已配置，获取远程数据概览
+
   if (giteeSyncCfg.token && giteeSyncCfg.repo) {
     try {
       remoteOverview.value = await giteeSyncService.getRemoteOverview(giteeSyncCfg)
       if (remoteOverview.value?.stats?.years) {
         availableYears.value = remoteOverview.value.stats.years
       } else {
-        // 尝试获取可用年份
         availableYears.value = await giteeSyncService.getAvailableYears(giteeSyncCfg)
       }
     } catch (e) {
       console.log('[Settings] Failed to get remote overview:', e.message)
     }
   }
-  
-  // 监听同步状态变化
-  syncService.addListener((status) => {
-    if (status.lastSyncTime) {
-      lastSyncTime.value = status.lastSyncTime
-    }
-    if (status.lastError) {
-      syncError.value = status.lastError
-    } else {
-      syncError.value = null
-    }
-  })
-  
-  // 从设置中获取上次同步时间
-  const stored = await db.getSetting('lastSyncTime')
-  if (stored) lastSyncTime.value = stored
 })
 
-function openWebDAVModal() {
-  // 将已保存的配置复制到表单
-  webdavForm.value = {
-    enabled: webdavConfig.value.enabled || false,
-    url: webdavConfig.value.url || '',
-    username: webdavConfig.value.username || '',
-    password: webdavConfig.value.password || '',
-    syncPath: webdavConfig.value.syncPath || '/app_data/universal-pim'
-  }
-  showWebDAVModal.value = true
-}
-
-async function saveWebDAVConfig() {
-  saving.value = true
-  try {
-    await syncService.saveWebDAVConfig(webdavForm.value)
-    webdavConfig.value = { ...webdavForm.value }
-    showWebDAVModal.value = false
-  } finally {
-    saving.value = false
-  }
-}
+onUnmounted(() => {
+  removeSyncListener?.()
+})
 
 function openGiteeSyncModal() {
   giteeSyncForm.value = {
@@ -721,16 +605,6 @@ async function importFromGitee() {
   }
 }
 
-async function testConnection() {
-  testing.value = true
-  try {
-    const result = await syncService.testConnection()
-    alert(result.success ? '连接成功！' : `连接失败: ${result.message}`)
-  } finally {
-    testing.value = false
-  }
-}
-
 // 标签管理函数
 function openRenameTagModal(tagName) {
   editingTagName.value = tagName
@@ -814,22 +688,40 @@ async function confirmDeleteTag(tagName) {
   alert(`已从 ${updatedCount} 个联系人移除标签"${tagName}"`)
 }
 
-async function syncNow() {
-  syncing.value = true
-  syncError.value = null
+async function refreshStoresAfterSync() {
+  await contactStore.init()
+  await messageStore.init()
+}
+
+async function refreshGroupAndSync() {
   try {
-    const success = await syncService.sync()
-    if (success) {
-      await db.setSetting('lastSyncTime', new Date().toISOString())
-      lastSyncTime.value = new Date().toISOString()
-      alert('同步成功！')
-    } else {
-      const errorMsg = syncService.getLastError()
-      syncError.value = errorMsg || '同步失败，请检查WebDAV配置和浏览器控制台日志'
-      alert(syncError.value)
-    }
-  } finally {
-    syncing.value = false
+    const { repo } = await refreshDataGroup()
+    appRepo.value = repo
+    if (await syncService.sync()) await refreshStoresAfterSync()
+  } catch (error) {
+    syncError.value = `刷新数据组失败：${error.message || String(error)}`
+  }
+}
+
+async function handleDataBackendAdded(event) {
+  if (event.detail?.groupType !== 'data-sync') return
+  await refreshGroupAndSync()
+}
+
+async function handleDataGroupCreated() {
+  await refreshGroupAndSync()
+}
+
+async function syncNow() {
+  syncError.value = null
+  const success = await syncService.sync()
+  if (success) {
+    await refreshStoresAfterSync()
+    alert('同步成功！')
+  } else {
+    const errorMsg = syncService.getLastError()
+    syncError.value = errorMsg || '同步失败，请检查数据后端配置和浏览器控制台日志'
+    alert(syncError.value)
   }
 }
 
@@ -889,6 +781,22 @@ async function importData(event) {
 
 .settings-container {
   max-width: 700px;
+}
+
+.sensitive-setting-notice {
+  margin: 0 0 16px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.sync-configurator {
+  margin-bottom: 16px;
+  overflow-x: auto;
+}
+
+.sync-configurator sync-group-configurator-v2 {
+  display: block;
 }
 
 .setting-item {
@@ -957,7 +865,7 @@ async function importData(event) {
   font-family: monospace;
 }
 
-.webdav-help {
+.config-help {
   background: #eff6ff;
   padding: 12px;
   border-radius: 8px;
@@ -965,7 +873,7 @@ async function importData(event) {
   font-size: 14px;
 }
 
-.webdav-help code {
+.config-help code {
   background: #dbeafe;
   padding: 2px 6px;
   border-radius: 4px;
