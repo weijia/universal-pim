@@ -78,6 +78,12 @@
             <span class="info-label">邮箱</span>
             <span>{{ contact.email }}</span>
           </div>
+          <div class="info-row" v-if="contact.aliases && contact.aliases.length">
+            <span class="info-label">别名</span>
+            <span class="alias-list">
+              <span v-for="a in contact.aliases" :key="a" class="alias-chip">{{ a }}</span>
+            </span>
+          </div>
         </div>
 
         <div class="info-card" v-if="contact.notes">
@@ -352,6 +358,21 @@ async function saveMessage() {
 .info-label {
   color: var(--text-secondary);
   font-size: 14px;
+}
+
+.alias-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.alias-chip {
+  font-size: 12px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1px solid #fcd34d;
+  color: #92400e;
 }
 
 .message-form {

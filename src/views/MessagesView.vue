@@ -295,6 +295,7 @@
             >
               <span class="bind-candidate-name">{{ c.name }}</span>
               <span class="bind-candidate-phone">{{ c.phone || bindPhoneHint }}</span>
+              <span v-if="aliasSummary(c)" class="bind-candidate-alias">{{ aliasSummary(c) }}</span>
             </button>
             <div v-if="bindCandidates.length === 0" class="bind-empty">没有匹配的联系人</div>
           </div>
@@ -395,16 +396,37 @@ function findContactByNameOnly(name) {
   return same.length === 1 ? same[0] : null
 }
 
-// 消息归属的联系人：contactId → 号码反查 → 唯一的同名联系人
+// ---- 别名：绑定过的名字/号码会记在联系人身上，之后同名消息自动归到这个人 ----
+function contactAliases(contact) {
+  return Array.isArray(contact?.aliases) ? contact.aliases : []
+}
+
+function aliasMatches(alias, name, digits) {
+  const a = (alias || '').trim()
+  if (!a) return false
+  if (name && a.toLowerCase() === name.toLowerCase()) return true
+  if (digits) {
+    const ad = digitsOnly(a)
+    if (ad.length >= 7 && (ad.includes(digits) || digits.includes(ad))) return true
+  }
+  return false
+}
+
+// 消息归属的联系人：contactId → 号码反查 → 别名命中 → 唯一的同名联系人
 function resolveContact(msg) {
   if (!msg) return null
   if (msg.contactId) {
     const byId = contacts.value.find(c => c._id === msg.contactId)
     if (byId) return byId
   }
-  const byDigits = findContactByDigits(numberDigits(msg))
+  const digits = numberDigits(msg)
+  const name = rawPersonName(msg)
+  const byDigits = findContactByDigits(digits)
   if (byDigits) return byDigits
-  return findContactByNameOnly(rawPersonName(msg))
+  // 之前手动绑定过这个名字/号码的人（持久映射，新导入的消息也能自动认出）
+  const byAlias = contacts.value.find(c => contactAliases(c).some(a => aliasMatches(a, name, digits)))
+  if (byAlias) return byAlias
+  return findContactByNameOnly(name)
 }
 
 // 列表里显示的名字：能对上联系人就显示通讯录姓名，否则是原始号码/名字
@@ -1924,6 +1946,14 @@ const bindPhoneHint = computed(() =>
   bindTarget.value?.kind === 'number' ? '无电话，绑定会写入此号码' : '无电话'
 )
 
+// 候选行上的别名提示，最多展示 2 个
+function aliasSummary(contact) {
+  const list = contactAliases(contact)
+  if (!list.length) return ''
+  const shown = list.slice(0, 2).join('、')
+  return `别名：${shown}${list.length > 2 ? ` 等 ${list.length} 个` : ''}`
+}
+
 // 这个绑定目标对应的全部消息（号码互相包含，或原始名字完全相同）
 function messagesOfBindTarget(target) {
   if (!target) return []
@@ -1968,13 +1998,38 @@ function closeBindModal() {
   bindNewPhone.value = ''
 }
 
-// 把这个条目下所有还没绑定到该联系人的消息都写上 contactId
+// 这个绑定目标对应的“对外名字”：号码型是号码，名字型是原始名字
+function bindTargetAlias(target) {
+  if (!target) return ''
+  return (target.kind === 'number' ? target.digits : target.name || '').trim()
+}
+
+// 写入/合并别名，返回新的 aliases 数组（没有变化时返回 null）
+function mergeAliasInto(contact, alias) {
+  if (!alias) return null
+  const list = contactAliases(contact).slice()
+  if (list.some(a => aliasMatches(a, alias, digitsOnly(alias).length >= 7 ? digitsOnly(alias) : ''))) return null
+  list.push(alias)
+  return list
+}
+
+// 把这个条目下所有还没绑定到该联系人的消息都写上 contactId，并把“名字/号码”记成别名
 async function bindMessagesToContact(contact) {
   let target = contact
   const bindTargetValue = bindTarget.value
-  // 号码型目标、联系人本来没电话，就把这个号码写进去，后续导入的短信也能自动对上
-  if (bindTargetValue?.kind === 'number' && !target.phone && bindTargetValue.digits) {
-    target = await contactStore.updateContact({ ...target, phone: bindTargetValue.digits })
+  const alias = bindTargetAlias(bindTargetValue)
+
+  // 联系人本来没电话，就把这个号码写进去；同时把名字/号码记进别名，之后的新消息自动归到这个人
+  const nextAliases = mergeAliasInto(target, alias)
+  const nextPhone = (bindTargetValue?.kind === 'number' && !target.phone && bindTargetValue.digits)
+    ? bindTargetValue.digits
+    : target.phone
+  if (nextAliases || nextPhone !== target.phone) {
+    target = await contactStore.updateContact({
+      ...target,
+      phone: nextPhone || '',
+      aliases: nextAliases || contactAliases(target)
+    })
   }
 
   const pending = messagesOfBindTarget(bindTargetValue).filter(m => m.contactId !== target._id)
@@ -1995,11 +2050,12 @@ async function bindMessagesToContact(contact) {
 
 async function bindToContact(contact) {
   if (bindSaving.value || !bindTarget.value) return
+  const alias = bindTargetAlias(bindTarget.value)
   bindSaving.value = true
   try {
     const { contact: bound, count } = await bindMessagesToContact(contact)
     closeBindModal()
-    alert(`已把 ${count} 条消息绑定到「${bound.name}」`)
+    alert(`已把 ${count} 条消息绑定到「${bound.name}」\n名字「${alias}」已记为别名，之后同名消息会自动归到这个人`)
   } catch (e) {
     alert(`绑定失败：${e.message}`)
   } finally {
@@ -2010,15 +2066,20 @@ async function bindToContact(contact) {
 async function createAndBind() {
   if (bindSaving.value || !bindTarget.value) return
   const target = bindTarget.value
+  const alias = bindTargetAlias(target)
   // 号码型用目标号码；名字型允许在新联系人上顺手填一个号码（可留空）
   const digits = target.kind === 'number' ? target.digits : digitsOnly(bindNewPhone.value)
   const name = (bindNewName.value || '').trim() || target.name || digits
   bindSaving.value = true
   try {
-    const created = await contactStore.addContact({ name, phone: digits })
+    const created = await contactStore.addContact({
+      name,
+      phone: digits,
+      aliases: alias && alias !== name ? [alias] : []
+    })
     const { contact: bound, count } = await bindMessagesToContact(created)
     closeBindModal()
-    alert(`已新建联系人「${bound.name}」并绑定 ${count} 条消息`)
+    alert(`已新建联系人「${bound.name}」并绑定 ${count} 条消息\n名字「${alias}」已记为别名`)
   } catch (e) {
     alert(`新建失败：${e.message}`)
   } finally {
@@ -2528,6 +2589,19 @@ async function deleteMessage(msg) {
   font-family: monospace;
   font-size: 12px;
   color: var(--text-secondary);
+}
+
+.bind-candidate-alias {
+  font-size: 11px;
+  color: #92400e;
+  background: #fef3c7;
+  border: 1px solid #fcd34d;
+  border-radius: 999px;
+  padding: 1px 7px;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .bind-empty {
