@@ -2102,11 +2102,17 @@ function filterByPerson(source) {
   const label = contact?.name || source?.contactName || (digits ? digits : '未知联系人')
   // 号码不足 7 位且没有对应联系人时（如 10086），退化为按原始名称匹配
   const nameFallback = (!contact && !digits) ? (source?.contactName || '') : ''
+  // 有联系人时，把这个人的本名和所有别名也作为名字条件：
+  // 否则「显示是张三、过滤后却因为没 contactId 被滤掉」的不一致会出现在别名/同名消息上
+  const aliases = contact
+    ? [contact.name, ...contactAliases(contact)].map(a => (a || '').trim()).filter(Boolean)
+    : []
   messageStore.setPersonFilter({
     contactId: contact?._id || '',
     label,
     digits,
-    name: nameFallback
+    name: nameFallback,
+    aliases
   })
   contactFilterQuery.value = label
   showContactDropdown.value = false

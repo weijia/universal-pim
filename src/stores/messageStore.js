@@ -15,6 +15,8 @@ export const useMessageStore = defineStore('messages', () => {
   const filterPersonLabel = ref('')
   const filterPersonDigits = ref('')
   const filterPersonName = ref('')
+  // 这个联系人名下的别名（含本名），用于把「名字对得上但还没写 contactId」的消息也收进来
+  const filterPersonAliases = ref([])
 
   // 可用的消息渠道
   const channels = ['短信', '微信', 'WhatsApp', 'Telegram', 'Email', '其他']
@@ -28,21 +30,25 @@ export const useMessageStore = defineStore('messages', () => {
   const filteredMessages = computed(() => {
     let result = [...messages.value]
 
-    // 按联系人过滤（单人过滤时同时用 contactId 与号码匹配，兼顾导入短信没有 contactId 的情况）
-    if (filterContact.value || filterPersonDigits.value || filterPersonName.value) {
+    // 按联系人过滤（单人过滤时同时用 contactId、号码、名字/别名匹配，兼顾导入短信没有 contactId 的情况）
+    if (filterContact.value || filterPersonDigits.value || filterPersonName.value || filterPersonAliases.value.length) {
       const contactId = filterContact.value
       const personDigits = filterPersonDigits.value
       const personName = filterPersonName.value
+      const aliases = filterPersonAliases.value
       result = result.filter(m => {
         if (contactId && m.contactId === contactId) return true
+        const rawName = (m.contactName || '').trim()
+        // 号码匹配：≥7 位互相包含
         if (personDigits) {
           const msgDigits = digitsOf(m.contactName) || digitsOf(m.sourceAddress)
-          if (msgDigits.length >= 7) {
-            return msgDigits.includes(personDigits) || personDigits.includes(msgDigits)
-          }
+          if (msgDigits.length >= 7 && (msgDigits.includes(personDigits) || personDigits.includes(msgDigits))) return true
         }
-        // 号码不足 7 位（如 10086 这类服务号）时退化为按原始名称精确匹配
-        if (personName) return (m.contactName || '') === personName
+        // 名字匹配只对“还没写 contactId”的消息生效，避免把另一个联系人名下、恰好同名的消息也拉进来
+        if (!m.contactId) {
+          if (personName && rawName === personName) return true
+          if (aliases.length && aliases.some(a => (a || '').trim() === rawName)) return true
+        }
         return false
       })
     }
@@ -164,11 +170,12 @@ export const useMessageStore = defineStore('messages', () => {
   }
 
   // 单人过滤：只看某一个人的所有消息
-  function setPersonFilter({ contactId = '', label = '', digits = '', name = '' } = {}) {
+  function setPersonFilter({ contactId = '', label = '', digits = '', name = '', aliases = [] } = {}) {
     filterContact.value = contactId
     filterPersonLabel.value = label
     filterPersonDigits.value = digits
     filterPersonName.value = name
+    filterPersonAliases.value = Array.isArray(aliases) ? aliases : []
   }
 
   // 清除单人过滤
@@ -177,6 +184,7 @@ export const useMessageStore = defineStore('messages', () => {
     filterPersonLabel.value = ''
     filterPersonDigits.value = ''
     filterPersonName.value = ''
+    filterPersonAliases.value = []
   }
 
   // 清除过滤器
@@ -185,6 +193,7 @@ export const useMessageStore = defineStore('messages', () => {
     filterPersonLabel.value = ''
     filterPersonDigits.value = ''
     filterPersonName.value = ''
+    filterPersonAliases.value = []
     filterChannel.value = ''
     searchQuery.value = ''
     filterActiveContacts.value = false
@@ -209,6 +218,7 @@ export const useMessageStore = defineStore('messages', () => {
     filterPersonLabel,
     filterPersonDigits,
     filterPersonName,
+    filterPersonAliases,
     channels,
     filteredMessages,
     groupedMessages,
