@@ -53,10 +53,10 @@
         只看：{{ messageStore.filterPersonLabel || '该联系人' }}
         <span class="person-filter-count">共 {{ messageStore.filteredMessages.length }} 条</span>
         <button
-          v-if="messageStore.filterPersonDigits && !messageStore.filterContact"
+          v-if="!messageStore.filterContact && (messageStore.filterPersonDigits || messageStore.filterPersonName)"
           class="chip-bind"
-          title="把这个号码绑定到一个联系人"
-          @click="openBindModal({ contactName: messageStore.filterPersonLabel, sourceAddress: messageStore.filterPersonDigits })"
+          title="把这个人绑定到一个联系人"
+          @click="openBindModal({ contactName: messageStore.filterPersonName || messageStore.filterPersonLabel, sourceAddress: messageStore.filterPersonDigits })"
         >
           未绑定 · 去绑定
         </button>
@@ -178,9 +178,9 @@
                 {{ displayName(group) }}
               </button>
               <button
-                v-if="isUnboundNumber(group)"
+                v-if="isUnboundPerson(group)"
                 class="bind-btn"
-                title="这个号码还没有对应联系人：绑定到已有联系人或新建"
+                title="这个名字/号码还没有对应联系人：绑定到已有联系人或新建"
                 @click="openBindModal(group)"
               >
                 未绑定
@@ -227,9 +227,9 @@
                       {{ displayName(msg) }}
                     </button>
                     <button
-                      v-if="isUnboundNumber(msg)"
+                      v-if="isUnboundPerson(msg)"
                       class="bind-btn"
-                      title="这个号码还没有对应联系人：绑定到已有联系人或新建"
+                      title="这个名字/号码还没有对应联系人：绑定到已有联系人或新建"
                       @click="openBindModal(msg)"
                     >
                       未绑定
@@ -259,16 +259,21 @@
       <span v-else>共 {{ filteredMessagesWithActiveFilter.length }} 条消息，已全部显示</span>
     </div>
 
-    <!-- 号码绑定：把“只有一个号码”的短信联系到某个联系人 -->
+    <!-- 未匹配条目绑定：把“只有一个号码/一个名字”的消息落到某个联系人上 -->
     <div v-if="bindTarget" class="modal-overlay" @click.self="closeBindModal">
       <div class="modal bind-modal">
         <div class="modal-header">
-          <h2 class="modal-title">这个号码还没有联系人</h2>
+          <h2 class="modal-title">{{ bindTarget.kind === 'number' ? '这个号码还没有联系人' : '这个消息名字还没有对应联系人' }}</h2>
           <button class="modal-close" @click="closeBindModal">&times;</button>
         </div>
 
         <p class="bind-number">
-          号码 <strong>{{ bindTarget.digits }}</strong>
+          <template v-if="bindTarget.kind === 'number'">
+            号码 <strong>{{ bindTarget.digits }}</strong>
+          </template>
+          <template v-else>
+            名字 <strong>{{ bindTarget.name }}</strong>
+          </template>
           <span class="bind-number-count">（{{ bindTarget.count }} 条消息）</span>
         </p>
 
@@ -289,7 +294,7 @@
               @click="bindToContact(c)"
             >
               <span class="bind-candidate-name">{{ c.name }}</span>
-              <span class="bind-candidate-phone">{{ c.phone || '无电话，绑定会写入此号码' }}</span>
+              <span class="bind-candidate-phone">{{ c.phone || bindPhoneHint }}</span>
             </button>
             <div v-if="bindCandidates.length === 0" class="bind-empty">没有匹配的联系人</div>
           </div>
@@ -301,11 +306,17 @@
           <h3>新建联系人</h3>
           <div class="form-group">
             <label>姓名</label>
-            <input v-model="bindNewName" type="text" placeholder="给这个号码起个名字" />
+            <input v-model="bindNewName" type="text" placeholder="给这个人起个名字" />
           </div>
           <div class="form-group">
             <label>电话</label>
-            <input :value="bindTarget.digits" type="tel" readonly />
+            <input
+              v-if="bindTarget.kind === 'number'"
+              :value="bindTarget.digits"
+              type="tel"
+              readonly
+            />
+            <input v-else v-model="bindNewPhone" type="tel" placeholder="号码（可留空）" />
           </div>
           <button class="btn btn-primary" :disabled="bindSaving" @click="createAndBind">
             {{ bindSaving ? '处理中…' : '新建并绑定' }}
@@ -369,22 +380,43 @@ function matchesNumber(m, digits) {
   return md.includes(digits) || digits.includes(md)
 }
 
-// 消息归属的联系人：有 contactId 用 id，没有就按号码反查
-function resolveContact(msg) {
-  if (!msg) return null
-  if (msg.contactId) return contacts.value.find(c => c._id === msg.contactId) || null
-  return findContactByDigits(numberDigits(msg))
+// 消息里“这个人”的原始名字（整串是号码时不算名字）
+function rawPersonName(msg) {
+  const raw = (msg?.contactName || '').trim()
+  if (!raw) return ''
+  if (digitsOnly(raw).length >= 7) return ''
+  return raw
 }
 
-// 列表里显示的名字：绑定过就用联系人姓名，否则还是原始号码
+// 消息里的名字是否命中唯一的同名联系人（重名时不猜）
+function findContactByNameOnly(name) {
+  if (!name) return null
+  const same = contacts.value.filter(c => (c.name || '').trim() === name)
+  return same.length === 1 ? same[0] : null
+}
+
+// 消息归属的联系人：contactId → 号码反查 → 唯一的同名联系人
+function resolveContact(msg) {
+  if (!msg) return null
+  if (msg.contactId) {
+    const byId = contacts.value.find(c => c._id === msg.contactId)
+    if (byId) return byId
+  }
+  const byDigits = findContactByDigits(numberDigits(msg))
+  if (byDigits) return byDigits
+  return findContactByNameOnly(rawPersonName(msg))
+}
+
+// 列表里显示的名字：能对上联系人就显示通讯录姓名，否则是原始号码/名字
 function displayName(msg) {
   const contact = resolveContact(msg)
   return contact?.name || msg?.contactName || '未知联系人'
 }
 
-// 只有一个号码、且没对上任何联系人
-function isUnboundNumber(msg) {
-  return !resolveContact(msg) && Boolean(numberDigits(msg))
+// 号码或名字都没对上任何联系人：这条消息需要手动绑定
+function isUnboundPerson(msg) {
+  if (resolveContact(msg)) return false
+  return Boolean(numberDigits(msg) || rawPersonName(msg))
 }
 
 // 当前过滤条件（渠道/年份/月份）下，真正收发过消息的人
@@ -405,9 +437,8 @@ const peopleWithMessages = computed(() => {
     }
 
     const digits = digitsOnly(m.contactName) || digitsOnly(m.sourceAddress)
-    const contact = m.contactId
-      ? contacts.value.find(c => c._id === m.contactId)
-      : findContactByDigits(digits)
+    // contactId → 号码反查 → 唯一的同名联系人，与列表/对话显示同一套判定
+    const contact = resolveContact(m)
 
     let key
     let name
@@ -423,7 +454,7 @@ const peopleWithMessages = computed(() => {
       name = m.contactName || digits
       phone = digits
     } else {
-      const rawName = m.contactName || '未知联系人'
+      const rawName = rawPersonName(m) || m.contactName || '未知联系人'
       key = `name:${rawName}`
       name = rawName
     }
@@ -527,15 +558,16 @@ const conversationGroups = computed(() => {
     const date = new Date(msg.timestamp)
     const dateStr = date.toISOString().split('T')[0]
 
-    // 获取联系人标识（优先用 contactId，其次用 contactName）
-    const contactKey = msg.contactId || msg.contactName || '未知联系人'
+    // 获取联系人标识（解析到的联系人优先，其次用 contactId，最后用 contactName）
+    const resolved = resolveContact(msg)
+    const contactKey = resolved?._id ? `id:${resolved._id}` : (msg.contactId || msg.contactName || '未知联系人')
     const groupKey = `${dateStr}-${contactKey}`
 
     if (!groups.has(groupKey)) {
       groups.set(groupKey, {
         date: dateStr,
         dateLabel: formatDate(date),
-        contactId: msg.contactId,
+        contactId: resolved?._id || msg.contactId || '',
         contactName: msg.contactName || '未知联系人',
         messages: []
       })
@@ -1864,10 +1896,11 @@ function scrollToTop() {
   if (listRef.value) listRef.value.scrollTop = 0
 }
 
-// ---- 号码绑定：把“只有一个号码”的短信落到一个真实联系人上 ----
-const bindTarget = ref(null) // { digits, count }
+// ---- 未匹配条目绑定：把“只有一个号码/一个名字”的消息落到一个真实联系人上 ----
+const bindTarget = ref(null) // { kind: 'number'|'name', digits, name, count }
 const bindSearch = ref('')
 const bindNewName = ref('')
+const bindNewPhone = ref('')
 const bindSaving = ref(false)
 
 const bindCandidates = computed(() => {
@@ -1879,31 +1912,65 @@ const bindCandidates = computed(() => {
   return list.slice(0, 12)
 })
 
+// 号码型：联系人没电话时，绑定会把这个号码写进去；名字型没有号码可写
+const bindPhoneHint = computed(() =>
+  bindTarget.value?.kind === 'number' ? '无电话，绑定会写入此号码' : '无电话'
+)
+
+// 这个绑定目标对应的全部消息（号码互相包含，或原始名字完全相同）
+function messagesOfBindTarget(target) {
+  if (!target) return []
+  if (target.kind === 'number') {
+    return messageStore.messages.filter(m => matchesNumber(m, target.digits))
+  }
+  return messageStore.messages.filter(m => rawPersonName(m) === target.name)
+}
+
 function openBindModal(source) {
   const digits = numberDigits(source) || digitsOnly(source?.digits)
-  if (!digits) return
-  const count = messageStore.messages.filter(m => matchesNumber(m, digits)).length
-  bindTarget.value = { digits, count }
+  const rawName = (source?.contactName || '').trim()
+
+  let target
+  if (digits) {
+    target = {
+      kind: 'number',
+      digits,
+      name: '',
+      count: messageStore.messages.filter(m => matchesNumber(m, digits)).length
+    }
+  } else {
+    const name = rawPersonName(source)
+    if (!name) return
+    target = {
+      kind: 'name',
+      digits: '',
+      name,
+      count: messageStore.messages.filter(m => rawPersonName(m) === name).length
+    }
+  }
+
+  bindTarget.value = target
   bindSearch.value = ''
-  const rawName = source?.contactName || ''
-  bindNewName.value = digitsOnly(rawName) === digits ? digits : (rawName || digits)
+  bindNewName.value = digitsOnly(rawName) === digits ? (rawName || digits) : (rawName || target.name || digits)
+  bindNewPhone.value = digits
   bindSaving.value = false
 }
 
 function closeBindModal() {
   bindTarget.value = null
+  bindNewPhone.value = ''
 }
 
-// 把该号码下所有还没绑定联系人的消息都写上 contactId
+// 把这个条目下所有还没绑定到该联系人的消息都写上 contactId
 async function bindMessagesToContact(contact) {
   let target = contact
-  // 联系人本来没电话，就把这个号码写进去，后续导入的短信也能自动对上
-  if (!target.phone && bindTarget.value?.digits) {
-    target = await contactStore.updateContact({ ...target, phone: bindTarget.value.digits })
+  const bindTargetValue = bindTarget.value
+  // 号码型目标、联系人本来没电话，就把这个号码写进去，后续导入的短信也能自动对上
+  if (bindTargetValue?.kind === 'number' && !target.phone && bindTargetValue.digits) {
+    target = await contactStore.updateContact({ ...target, phone: bindTargetValue.digits })
   }
 
-  const digits = bindTarget.value?.digits || ''
-  const pending = messageStore.messages.filter(m => m.contactId !== target._id && matchesNumber(m, digits))
+  const pending = messagesOfBindTarget(bindTargetValue).filter(m => m.contactId !== target._id)
 
   let count = 0
   for (const m of pending) {
@@ -1911,7 +1978,7 @@ async function bindMessagesToContact(contact) {
     count++
   }
 
-  // 如果当前正“只看这个号码”，跟着切到这个联系人
+  // 如果当前正“只看这个人”，跟着切到这个联系人
   if (personFilterActive.value && !messageStore.filterContact) {
     filterByPerson({ contactId: target._id })
   }
@@ -1935,8 +2002,10 @@ async function bindToContact(contact) {
 
 async function createAndBind() {
   if (bindSaving.value || !bindTarget.value) return
-  const digits = bindTarget.value.digits
-  const name = (bindNewName.value || '').trim() || digits
+  const target = bindTarget.value
+  // 号码型用目标号码；名字型允许在新联系人上顺手填一个号码（可留空）
+  const digits = target.kind === 'number' ? target.digits : digitsOnly(bindNewPhone.value)
+  const name = (bindNewName.value || '').trim() || target.name || digits
   bindSaving.value = true
   try {
     const created = await contactStore.addContact({ name, phone: digits })
@@ -1951,13 +2020,12 @@ async function createAndBind() {
 }
 
 function filterByPerson(source) {
-  // 1) 优先用已有 contactId
-  let contact = source?.contactId ? contacts.value.find(c => c._id === source.contactId) : null
+  // 归属判定统一走 resolveContact：contactId → 号码反查 → 唯一的同名联系人
+  let contact = resolveContact(source)
 
-  // 2) 没有 contactId 时按号码反查联系人
+  // 号码仍然保留，用于“只看这个号码”时把没有 contactId 的导入短信一并收进来
   let digits = digitsOnly(source?.sourceAddress) || digitsOnly(source?.contactName)
   if (digits.length < 7) digits = ''
-  if (!contact) contact = findContactByDigits(digits)
   if (contact) {
     const cp = digitsOnly(contact.phone)
     if (cp.length >= 7) digits = cp
