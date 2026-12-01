@@ -164,7 +164,27 @@
             <span class="version-tag">{{ versionInfo.tag }}</span>
             <span class="version-hash">{{ versionInfo.hash }}</span>
             <span class="build-time">{{ versionInfo.buildTime }}</span>
+            <button
+              class="btn btn-secondary btn-sm update-check-btn"
+              :disabled="updateBusy"
+              :title="'手动检查线上是否已发布新版本'"
+              @click="checkUpdate"
+            >
+              {{ updateButtonLabel }}
+            </button>
           </p>
+
+          <!-- 手动检查结果：available 给「立即更新」，latest / unknown 自动收起 -->
+          <div v-if="updateResult && updateState !== 'idle'" class="update-result" :class="`is-${updateState}`">
+            <span class="update-result-text">{{ updateResult.message }}</span>
+            <button
+              v-if="updateState === 'available'"
+              class="btn btn-primary btn-sm"
+              @click="runUpdate"
+            >
+              立即更新
+            </button>
+          </div>
           <p>一个通用的联系人与消息管理工具</p>
           <p style="margin-top: 12px; font-size: 13px; color: var(--text-secondary);">
             数据存储在本地浏览器中，使用PouchDB管理。<br />
@@ -367,12 +387,61 @@ import { db } from '../services/db'
 import { useContactStore } from '../stores/contactStore'
 import { useMessageStore } from '../stores/messageStore'
 import { VERSION, COMMIT_SHA, BUILD_TIME } from '../version'
+import { checkForUpdate, applyUpdate } from '../services/updateCheck'
 
 // 版本信息 - 构建时由 scripts/generate-version.js 生成 src/version.json
 const versionInfo = {
   tag: VERSION,
   hash: COMMIT_SHA,
   buildTime: BUILD_TIME
+}
+
+/**
+ * 手动检查更新：和 UpdateNotice 的自动检测共用 checkForUpdate，
+ * 状态机 idle → checking → (available | latest | unknown) → applying
+ */
+const UPDATE_HINT_TIMEOUT = { latest: 4000, unknown: 8000 }
+const updateState = ref('idle') // idle | checking | available | latest | unknown | applying
+const updateResult = ref(null)
+let updateHintTimer = null
+
+const updateButtonLabel = computed(() => {
+  if (updateState.value === 'checking') return '检查中…'
+  if (updateState.value === 'applying') return '更新中…'
+  return '检查更新'
+})
+
+const updateBusy = computed(() => updateState.value === 'checking' || updateState.value === 'applying')
+
+function clearUpdateHintTimer() {
+  if (updateHintTimer) {
+    clearTimeout(updateHintTimer)
+    updateHintTimer = null
+  }
+}
+
+async function checkUpdate() {
+  if (updateBusy.value) return
+  clearUpdateHintTimer()
+  updateState.value = 'checking'
+  updateResult.value = null
+
+  const result = await checkForUpdate()
+  updateResult.value = result
+  updateState.value = result.status
+
+  const autoHide = UPDATE_HINT_TIMEOUT[result.status]
+  if (autoHide) {
+    updateHintTimer = setTimeout(() => {
+      if (updateState.value === result.status) updateState.value = 'idle'
+    }, autoHide)
+  }
+}
+
+async function runUpdate() {
+  if (updateBusy.value) return
+  updateState.value = 'applying'
+  await applyUpdate()
 }
 
 const contactStore = useContactStore()
@@ -485,6 +554,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   removeSyncListener?.()
+  clearUpdateHintTimer()
 })
 
 function openGiteeSyncModal() {
@@ -863,6 +933,62 @@ async function importData(event) {
   font-size: 13px;
   color: var(--text-secondary);
   font-family: monospace;
+}
+
+/* 手动检查更新 */
+.update-check-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.update-check-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.update-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 4px 0 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--text-secondary);
+}
+
+.update-result-text {
+  flex: 1;
+  min-width: 200px;
+  font-family: monospace;
+  word-break: break-all;
+}
+
+.update-result.is-available {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.update-result.is-latest {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: #15803d;
+}
+
+.update-result.is-unknown {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.update-result.is-applying,
+.update-result.is-checking {
+  opacity: 0.85;
 }
 
 .config-help {
