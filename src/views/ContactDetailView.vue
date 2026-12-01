@@ -219,7 +219,41 @@ const contactStore = useContactStore()
 const messageStore = useMessageStore()
 
 const contact = computed(() => contactStore.getContact(route.params.id))
-const contactMessages = computed(() => messageStore.getMessagesByContact(route.params.id))
+
+// 这个人的消息：contactId 命中的全部算；没有 contactId 的导入短信按号码/别名/唯一同名再认一次
+// 排序统一按时间倒序（最新在上），不依赖 PouchDB 的返回顺序
+const contactMessages = computed(() => {
+  const c = contact.value
+  const id = route.params.id
+  if (!c) return messageStore.getMessagesByContact(id)
+
+  const digitsOf = (s) => (s || '').replace(/\D/g, '')
+  const contactDigits = digitsOf(c.phone)
+  const namesWithSameName = contactStore.contacts.filter(x => (x.name || '').trim() === (c.name || '').trim())
+  const nameIsUnique = (c.name || '').trim() ? namesWithSameName.length === 1 : false
+  const aliases = (Array.isArray(c.aliases) ? c.aliases : []).map(a => (a || '').trim()).filter(Boolean)
+
+  const list = messageStore.messages.filter(m => {
+    if (m.contactId === id) return true
+    // 已经挂在别的联系人名下的消息不在这里重复出现
+    if (m.contactId) return false
+    const msgDigits = digitsOf(m.contactName) || digitsOf(m.sourceAddress)
+    if (contactDigits.length >= 7 && msgDigits.length >= 7) {
+      if (contactDigits.includes(msgDigits) || msgDigits.includes(contactDigits)) return true
+    }
+    const rawName = (m.contactName || '').trim()
+    if (!rawName || digitsOf(rawName).length >= 7) return false
+    if (aliases.some(a => a === rawName)) return true
+    if (nameIsUnique && rawName === (c.name || '').trim()) return true
+    return false
+  })
+
+  return list.sort((a, b) => {
+    const ta = new Date(a.timestamp).getTime() || 0
+    const tb = new Date(b.timestamp).getTime() || 0
+    return tb - ta
+  })
+})
 
 const activeTab = ref('info')
 const showEditModal = ref(false)

@@ -152,7 +152,10 @@ export const useMessageStore = defineStore('messages', () => {
 
   // 获取某个联系人的所有消息
   function getMessagesByContact(contactId) {
-    return messages.value.filter(m => m.contactId === contactId)
+    // 返回副本并按时间倒序，别依赖 PouchDB 的返回顺序
+    return messages.value
+      .filter(m => m.contactId === contactId)
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
   }
 
   // 获取某个渠道的所有消息
