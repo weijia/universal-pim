@@ -58,6 +58,11 @@
     </div>
 
     <div class="header-actions">
+      <select v-model="sortMode" class="sort-select" title="联系人排序方式">
+        <option value="freq">排序：联系频率</option>
+        <option value="messages">排序：短信条数（多→少）</option>
+        <option value="name">排序：姓名</option>
+      </select>
       <div class="view-modes">
         <button 
           class="btn btn-secondary" 
@@ -130,6 +135,9 @@
               {{ contact.name }}
               <span v-if="contact.favorite" class="badge badge-favorite">常用</span>
               <span v-if="contact.archived" class="badge badge-archived">已归档</span>
+              <span v-if="contactMessageCounts.get(contact._id)" class="badge badge-messages" title="该联系人的短信条数">
+                {{ contactMessageCounts.get(contact._id) }} 条短信
+              </span>
             </span>
           </div>
           <div v-if="!contactStore.compactMode" class="contact-info">
@@ -203,9 +211,11 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useContactStore } from '../stores/contactStore'
+import { useMessageStore } from '../stores/messageStore'
 
 const router = useRouter()
 const contactStore = useContactStore()
+const messageStore = useMessageStore()
 
 const showAddModal = ref(false)
 const editingContact = ref(null)
@@ -216,6 +226,8 @@ const PAGE_SIZE = 50
 const importResult = ref(null)
 const showSkipped = ref(false)
 const selectedTag = ref(null)  // 当前选中的标签筛选
+// 联系人排序：默认按联系频率（原有顺序），另支持按短信条数、按姓名
+const sortMode = ref('freq')
 
 const formData = ref({
   name: '',
@@ -658,17 +670,74 @@ async function importJSONContacts(text) {
   }
 }
 
-// 可见联系人（分页 + 标签筛选）
+// 每个联系人的短信条数：与消息页同一套归属判定（contactId → 号码 → 别名 → 唯一同名）
+// 直接对每条消息归一次人，避免 N×M 的双重循环
+const contactMessageCounts = computed(() => {
+  const counts = new Map()
+  const contacts = contactStore.contacts
+  const phoneContacts = []
+  const aliasMap = new Map()      // 别名（小写）→ contactId（同名多个时置为 null 表示有歧义）
+  const nameMap = new Map()       // 姓名（小写）→ contactId 或 null
+
+  const putUnique = (map, key, id) => {
+    if (!key) return
+    if (!map.has(key)) map.set(key, id)
+    else if (map.get(key) !== id) map.set(key, null)
+  }
+
+  for (const c of contacts) {
+    const phoneDigits = (c.phone || '').replace(/\D/g, '')
+    if (phoneDigits.length >= 7) phoneContacts.push({ digits: phoneDigits, id: c._id })
+    putUnique(nameMap, (c.name || '').trim().toLowerCase(), c._id)
+    for (const a of (Array.isArray(c.aliases) ? c.aliases : [])) {
+      putUnique(aliasMap, (a || '').trim().toLowerCase(), c._id)
+    }
+  }
+
+  const findContactId = (msg) => {
+    if (msg.contactId) return msg.contactId
+    const rawDigits = (msg.contactName || '').replace(/\D/g, '') || (msg.sourceAddress || '').replace(/\D/g, '')
+    if (rawDigits.length >= 7 && phoneContacts.length) {
+      const hit = phoneContacts.find(p => p.digits.includes(rawDigits) || rawDigits.includes(p.digits))
+      if (hit) return hit.id
+    }
+    const rawName = (msg.contactName || '').trim()
+    if (!rawName) return null
+    if (rawDigits.length >= 7) return null
+    const key = rawName.toLowerCase()
+    if (aliasMap.has(key) && aliasMap.get(key)) return aliasMap.get(key)
+    if (nameMap.has(key) && nameMap.get(key)) return nameMap.get(key)
+    return null
+  }
+
+  for (const msg of messageStore.messages) {
+    const id = findContactId(msg)
+    if (id) counts.set(id, (counts.get(id) || 0) + 1)
+  }
+  return counts
+})
+
+// 可见联系人（排序 + 标签筛选 + 分页）
 const visibleContacts = computed(() => {
   let results = contactStore.searchResults
-  
+
   // 如果选择了标签，按标签筛选
   if (selectedTag.value) {
     results = results.filter(contact => 
       contact.tags && contact.tags.includes(selectedTag.value)
     )
   }
-  
+
+  if (sortMode.value === 'messages') {
+    results = [...results].sort((a, b) => {
+      const ca = contactMessageCounts.value.get(a._id) || 0
+      const cb = contactMessageCounts.value.get(b._id) || 0
+      return cb - ca || (a.name || '').localeCompare(b.name || '', 'zh-CN')
+    })
+  } else if (sortMode.value === 'name') {
+    results = [...results].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh-CN'))
+  }
+
   return results.slice(0, displayCount.value)
 })
 
@@ -816,6 +885,24 @@ defineExpose({
   justify-content: space-between;
   align-items: center;
   margin-bottom: 20px;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sort-select {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.badge-messages {
+  background: #e0f2fe;
+  color: #075985;
+  border: 1px solid #bae6fd;
 }
 
 .view-modes {
