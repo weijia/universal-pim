@@ -1905,11 +1905,18 @@ const bindSaving = ref(false)
 
 const bindCandidates = computed(() => {
   const query = bindSearch.value.trim().toLowerCase()
+  // 只取查询里的数字做号码匹配；纯中文查询时 digitsQuery 是空串，
+  // 而 ''.includes 恒为 true，会把所有人都匹配上（曾经就是这个 bug 导致搜索不过滤）
+  const digitsQuery = query.replace(/\D/g, '')
   const list = contacts.value.filter(c => {
     if (!query) return true
-    return c.name?.toLowerCase().includes(query) || (c.phone || '').includes(query) || (c.phone || '').includes(query.replace(/\D/g, ''))
+    const name = (c.name || '').toLowerCase()
+    const phone = c.phone || ''
+    if (name.includes(query)) return true
+    if (phone.toLowerCase().includes(query)) return true
+    return digitsQuery.length > 0 && phone.replace(/\D/g, '').includes(digitsQuery)
   })
-  return list.slice(0, 12)
+  return list.slice(0, 50)
 })
 
 // 号码型：联系人没电话时，绑定会把这个号码写进去；名字型没有号码可写
