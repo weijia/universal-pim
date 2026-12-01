@@ -12,13 +12,18 @@ import { BUILD_TIME, COMMIT_SHA, VERSION } from '../version'
 
 const DEFAULT_TIMEOUT = 8000
 
-/** 打包后 version.json 发在站点根，URL 由当前文档的 base 推导 */
+/**
+ * 打包后 version.json 发在站点根，URL 由当前文档的 base 推导。
+ *
+ * 不加 ?t= 之类的防缓存参数：有些部署平台（带签名的静态托管、按路径分发的
+ * 网关）会把它不认识的查询串当成非法请求，直接回 404 JSON
+ * （例如 {"code":"not_found","message":"File with such name does not exist."}）。
+ * 绕过缓存靠 fetch 的 cache: 'no-store' 就够了。
+ */
 export function resolveVersionUrl(base) {
   const docBase = base || (typeof document !== 'undefined' ? document.baseURI : undefined)
   const root = docBase || (typeof location !== 'undefined' ? location.href : './')
-  const url = new URL('version.json', root)
-  url.searchParams.set('t', Date.now().toString(36))
-  return url.toString()
+  return new URL('version.json', root).toString()
 }
 
 export function localVersion() {
@@ -34,7 +39,19 @@ async function fetchManifest(url, timeout) {
       headers: { Accept: 'application/json' },
       signal: controller ? controller.signal : undefined
     })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    if (!res.ok) {
+      // 部署平台 404 时经常回一段自家格式的 JSON（如 {"code":"not_found",...}），
+      // 把里面的 message 提出来，比只显示 "HTTP 404" 好排查。
+      const body = await res.text().catch(() => '')
+      let detail = ''
+      try {
+        const parsed = JSON.parse(body)
+        detail = parsed?.message || parsed?.error || ''
+      } catch {
+        detail = body.slice(0, 120)
+      }
+      throw new Error(`HTTP ${res.status}${detail ? `：${detail}` : ''}`)
+    }
     const text = await res.text()
     try {
       return JSON.parse(text)
@@ -119,11 +136,21 @@ export async function checkForUpdate({ timeout = DEFAULT_TIMEOUT, base } = {}) {
   }
 }
 
-/** 带防缓存参数重载，避免浏览器拿旧 HTML */
+/**
+ * 重载页面。
+ *
+ * 不要往当前 URL 上追加 `_u=...` 之类的参数：带签名的静态托管、按路径分发的
+ * 网关会把不认识的查询串变成非法请求，直接返回 404 JSON
+ * （{"code":"not_found","message":"File with such name does not exist."}），
+ * 用户看到的就是一页错误而不是应用。原样 location.reload() 会按
+ * Cache-Control 重新校验 HTML，本身就是最安全的“刷新”。
+ */
 export function reloadWithBuster() {
-  const url = new URL(location.href)
-  url.searchParams.set('_u', Date.now().toString(36))
-  location.replace(url.toString())
+  try {
+    location.reload()
+  } catch {
+    location.href = location.href
+  }
 }
 
 /**
