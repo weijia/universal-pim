@@ -52,6 +52,14 @@
       <span v-if="personFilterActive" class="person-filter-chip" :title="personFilterTitle">
         只看：{{ messageStore.filterPersonLabel || '该联系人' }}
         <span class="person-filter-count">共 {{ messageStore.filteredMessages.length }} 条</span>
+        <button
+          v-if="messageStore.filterPersonDigits && !messageStore.filterContact"
+          class="chip-bind"
+          title="把这个号码绑定到一个联系人"
+          @click="openBindModal({ contactName: messageStore.filterPersonLabel, sourceAddress: messageStore.filterPersonDigits })"
+        >
+          未绑定 · 去绑定
+        </button>
         <button class="chip-close" title="取消只看该人" @click="clearPersonFilter">&times;</button>
       </span>
 
@@ -167,7 +175,15 @@
                 :title="'点击只看这个人的消息'"
                 @click="filterByPerson(group)"
               >
-                {{ group.contactName }}
+                {{ displayName(group) }}
+              </button>
+              <button
+                v-if="isUnboundNumber(group)"
+                class="bind-btn"
+                title="这个号码还没有对应联系人：绑定到已有联系人或新建"
+                @click="openBindModal(group)"
+              >
+                未绑定
               </button>
               <span class="conversation-date">{{ group.dateLabel }}</span>
             </div>
@@ -208,7 +224,15 @@
                       :title="getContactDetails(msg) + '\n点击只看这个人的消息'"
                       @click="filterByPerson(msg)"
                     >
-                      {{ msg.contactName || '未知联系人' }}
+                      {{ displayName(msg) }}
+                    </button>
+                    <button
+                      v-if="isUnboundNumber(msg)"
+                      class="bind-btn"
+                      title="这个号码还没有对应联系人：绑定到已有联系人或新建"
+                      @click="openBindModal(msg)"
+                    >
+                      未绑定
                     </button>
                     <!-- 活跃联系人匹配详情 -->
                     <span v-if="messageStore.filterActiveContacts && getMatchedContact(msg)" class="contact-match-info">
@@ -233,6 +257,61 @@
     <div v-if="filteredMessagesWithActiveFilter.length > PAGE_SIZE" class="pagination-info">
       <span v-if="!allLoaded">已显示 {{ displayedCount }} / {{ filteredMessagesWithActiveFilter.length }} 条消息</span>
       <span v-else>共 {{ filteredMessagesWithActiveFilter.length }} 条消息，已全部显示</span>
+    </div>
+
+    <!-- 号码绑定：把“只有一个号码”的短信联系到某个联系人 -->
+    <div v-if="bindTarget" class="modal-overlay" @click.self="closeBindModal">
+      <div class="modal bind-modal">
+        <div class="modal-header">
+          <h2 class="modal-title">这个号码还没有联系人</h2>
+          <button class="modal-close" @click="closeBindModal">&times;</button>
+        </div>
+
+        <p class="bind-number">
+          号码 <strong>{{ bindTarget.digits }}</strong>
+          <span class="bind-number-count">（{{ bindTarget.count }} 条消息）</span>
+        </p>
+
+        <div class="bind-section">
+          <h3>绑定到已有联系人</h3>
+          <input
+            v-model="bindSearch"
+            class="bind-search"
+            type="text"
+            placeholder="搜索姓名或电话…"
+          />
+          <div class="bind-candidate-list">
+            <button
+              v-for="c in bindCandidates"
+              :key="c._id"
+              class="bind-candidate"
+              :disabled="bindSaving"
+              @click="bindToContact(c)"
+            >
+              <span class="bind-candidate-name">{{ c.name }}</span>
+              <span class="bind-candidate-phone">{{ c.phone || '无电话，绑定会写入此号码' }}</span>
+            </button>
+            <div v-if="bindCandidates.length === 0" class="bind-empty">没有匹配的联系人</div>
+          </div>
+        </div>
+
+        <div class="bind-divider"><span>或</span></div>
+
+        <div class="bind-section">
+          <h3>新建联系人</h3>
+          <div class="form-group">
+            <label>姓名</label>
+            <input v-model="bindNewName" type="text" placeholder="给这个号码起个名字" />
+          </div>
+          <div class="form-group">
+            <label>电话</label>
+            <input :value="bindTarget.digits" type="tel" readonly />
+          </div>
+          <button class="btn btn-primary" :disabled="bindSaving" @click="createAndBind">
+            {{ bindSaving ? '处理中…' : '新建并绑定' }}
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -271,6 +350,41 @@ function findContactByDigits(digits) {
     if (cp.length < 7) return false
     return cp.includes(digits) || digits.includes(cp)
   }) || null
+}
+
+// 一条消息的号码（联系人名称里可能就直接是号码，导入短信就是这种）
+function numberDigits(msg) {
+  const d = digitsOnly(msg?.contactName) || digitsOnly(msg?.sourceAddress)
+  return d.length >= 7 ? d : ''
+}
+
+function messageDigits(m) {
+  return digitsOnly(m?.contactName) || digitsOnly(m?.sourceAddress)
+}
+
+function matchesNumber(m, digits) {
+  if (!digits) return false
+  const md = messageDigits(m)
+  if (md.length < 7) return false
+  return md.includes(digits) || digits.includes(md)
+}
+
+// 消息归属的联系人：有 contactId 用 id，没有就按号码反查
+function resolveContact(msg) {
+  if (!msg) return null
+  if (msg.contactId) return contacts.value.find(c => c._id === msg.contactId) || null
+  return findContactByDigits(numberDigits(msg))
+}
+
+// 列表里显示的名字：绑定过就用联系人姓名，否则还是原始号码
+function displayName(msg) {
+  const contact = resolveContact(msg)
+  return contact?.name || msg?.contactName || '未知联系人'
+}
+
+// 只有一个号码、且没对上任何联系人
+function isUnboundNumber(msg) {
+  return !resolveContact(msg) && Boolean(numberDigits(msg))
 }
 
 // 当前过滤条件（渠道/年份/月份）下，真正收发过消息的人
@@ -1750,6 +1864,92 @@ function scrollToTop() {
   if (listRef.value) listRef.value.scrollTop = 0
 }
 
+// ---- 号码绑定：把“只有一个号码”的短信落到一个真实联系人上 ----
+const bindTarget = ref(null) // { digits, count }
+const bindSearch = ref('')
+const bindNewName = ref('')
+const bindSaving = ref(false)
+
+const bindCandidates = computed(() => {
+  const query = bindSearch.value.trim().toLowerCase()
+  const list = contacts.value.filter(c => {
+    if (!query) return true
+    return c.name?.toLowerCase().includes(query) || (c.phone || '').includes(query) || (c.phone || '').includes(query.replace(/\D/g, ''))
+  })
+  return list.slice(0, 12)
+})
+
+function openBindModal(source) {
+  const digits = numberDigits(source) || digitsOnly(source?.digits)
+  if (!digits) return
+  const count = messageStore.messages.filter(m => matchesNumber(m, digits)).length
+  bindTarget.value = { digits, count }
+  bindSearch.value = ''
+  const rawName = source?.contactName || ''
+  bindNewName.value = digitsOnly(rawName) === digits ? digits : (rawName || digits)
+  bindSaving.value = false
+}
+
+function closeBindModal() {
+  bindTarget.value = null
+}
+
+// 把该号码下所有还没绑定联系人的消息都写上 contactId
+async function bindMessagesToContact(contact) {
+  let target = contact
+  // 联系人本来没电话，就把这个号码写进去，后续导入的短信也能自动对上
+  if (!target.phone && bindTarget.value?.digits) {
+    target = await contactStore.updateContact({ ...target, phone: bindTarget.value.digits })
+  }
+
+  const digits = bindTarget.value?.digits || ''
+  const pending = messageStore.messages.filter(m => m.contactId !== target._id && matchesNumber(m, digits))
+
+  let count = 0
+  for (const m of pending) {
+    await messageStore.updateMessage({ ...m, contactId: target._id })
+    count++
+  }
+
+  // 如果当前正“只看这个号码”，跟着切到这个联系人
+  if (personFilterActive.value && !messageStore.filterContact) {
+    filterByPerson({ contactId: target._id })
+  }
+
+  return { contact: target, count }
+}
+
+async function bindToContact(contact) {
+  if (bindSaving.value || !bindTarget.value) return
+  bindSaving.value = true
+  try {
+    const { contact: bound, count } = await bindMessagesToContact(contact)
+    closeBindModal()
+    alert(`已把 ${count} 条消息绑定到「${bound.name}」`)
+  } catch (e) {
+    alert(`绑定失败：${e.message}`)
+  } finally {
+    bindSaving.value = false
+  }
+}
+
+async function createAndBind() {
+  if (bindSaving.value || !bindTarget.value) return
+  const digits = bindTarget.value.digits
+  const name = (bindNewName.value || '').trim() || digits
+  bindSaving.value = true
+  try {
+    const created = await contactStore.addContact({ name, phone: digits })
+    const { contact: bound, count } = await bindMessagesToContact(created)
+    closeBindModal()
+    alert(`已新建联系人「${bound.name}」并绑定 ${count} 条消息`)
+  } catch (e) {
+    alert(`新建失败：${e.message}`)
+  } finally {
+    bindSaving.value = false
+  }
+}
+
 function filterByPerson(source) {
   // 1) 优先用已有 contactId
   let contact = source?.contactId ? contacts.value.find(c => c._id === source.contactId) : null
@@ -2139,6 +2339,133 @@ async function deleteMessage(msg) {
 
 .contact-name-btn:hover {
   text-decoration: underline;
+}
+
+/* 未绑定号码的提示按钮 */
+.bind-btn {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid #fcd34d;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 11px;
+  line-height: 1.6;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bind-btn:hover {
+  background: #fde68a;
+}
+
+.chip-bind {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid #fcd34d;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.chip-bind:hover {
+  background: #fde68a;
+}
+
+/* 绑定模态框 */
+.bind-modal {
+  max-width: 460px;
+}
+
+.bind-number {
+  font-size: 14px;
+  color: var(--text-secondary);
+  margin-bottom: 14px;
+}
+
+.bind-number strong {
+  font-family: monospace;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.bind-number-count {
+  font-size: 12px;
+}
+
+.bind-section h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.bind-search {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+  background: var(--card-bg);
+  color: var(--text);
+}
+
+.bind-candidate-list {
+  max-height: 190px;
+  overflow-y: auto;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.bind-candidate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.bind-candidate:last-child {
+  border-bottom: none;
+}
+
+.bind-candidate:hover {
+  background: #f8fafc;
+}
+
+.bind-candidate-name {
+  font-weight: 500;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bind-candidate-phone {
+  margin-left: auto;
+  font-family: monospace;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.bind-empty {
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.bind-divider {
+  margin: 14px 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
 /* 单人过滤提示条 */
