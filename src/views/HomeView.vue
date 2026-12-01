@@ -144,6 +144,14 @@
                 {{ contactMessageCounts.get(contact._id) }} 条短信
               </span>
             </span>
+            <button
+              class="card-archive-btn"
+              :class="{ archived: contact.archived }"
+              :title="contact.archived ? '取消归档，移回活跃列表' : '归档这个联系人（可在「已归档」里找回）'"
+              @click.stop="contactStore.toggleArchive(contact._id)"
+            >
+              {{ contact.archived ? '取消归档' : '归档' }}
+            </button>
           </div>
           <div v-if="!contactStore.compactMode" class="contact-info">
             {{ contact.phone || contact.email || '无联系方式' }}
@@ -906,6 +914,33 @@ defineExpose({
   background: #e0f2fe;
   color: #075985;
   border: 1px solid #bae6fd;
+}
+
+.card-archive-btn {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.card-archive-btn:hover {
+  opacity: 1;
+  border-color: #f59e0b;
+  color: #b45309;
+  background: #fef3c7;
+}
+
+.card-archive-btn.archived {
+  border-color: #93c5fd;
+  color: #1d4ed8;
+  background: #eff6ff;
+  opacity: 1;
 }
 
 .view-modes {
