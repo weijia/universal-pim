@@ -58,7 +58,12 @@
     </div>
 
     <div class="header-actions">
-      <select v-model="sortMode" class="sort-select" title="联系人排序方式">
+      <select
+        class="sort-select"
+        title="联系人排序方式"
+        :value="contactStore.sortMode"
+        @change="contactStore.setSortMode($event.target.value)"
+      >
         <option value="freq">排序：联系频率</option>
         <option value="messages">排序：短信条数（多→少）</option>
         <option value="name">排序：姓名</option>
@@ -226,8 +231,6 @@ const PAGE_SIZE = 50
 const importResult = ref(null)
 const showSkipped = ref(false)
 const selectedTag = ref(null)  // 当前选中的标签筛选
-// 联系人排序：默认按联系频率（原有顺序），另支持按短信条数、按姓名
-const sortMode = ref('freq')
 
 const formData = ref({
   name: '',
@@ -728,13 +731,13 @@ const visibleContacts = computed(() => {
     )
   }
 
-  if (sortMode.value === 'messages') {
+  if (contactStore.sortMode === 'messages') {
     results = [...results].sort((a, b) => {
       const ca = contactMessageCounts.value.get(a._id) || 0
       const cb = contactMessageCounts.value.get(b._id) || 0
       return cb - ca || (a.name || '').localeCompare(b.name || '', 'zh-CN')
     })
-  } else if (sortMode.value === 'name') {
+  } else if (contactStore.sortMode === 'name') {
     results = [...results].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh-CN'))
   }
 

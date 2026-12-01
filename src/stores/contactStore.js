@@ -9,6 +9,8 @@ export const useContactStore = defineStore('contacts', () => {
   const showArchived = ref(false)
   const compactMode = ref(false)
   const gridMode = ref(false)
+  // 联系人列表排序：freq=联系频率、messages=短信条数、name=姓名
+  const sortMode = ref('freq')
 
   // 计算属性：活跃联系人
   const activeContacts = computed(() => 
@@ -55,8 +57,10 @@ export const useContactStore = defineStore('contacts', () => {
       // 从设置中读取显示模式偏好
       const savedCompactMode = await db.getSetting('compactMode', false)
       const savedGridMode = await db.getSetting('gridMode', false)
+      const savedSortMode = await db.getSetting('sortMode', 'freq')
       compactMode.value = savedCompactMode
       gridMode.value = savedGridMode
+      sortMode.value = savedSortMode
     } catch (error) {
       console.error('Failed to load contacts:', error)
     } finally {
@@ -68,6 +72,12 @@ export const useContactStore = defineStore('contacts', () => {
   async function toggleCompactMode() {
     compactMode.value = !compactMode.value
     await db.setSetting('compactMode', compactMode.value)
+  }
+
+  // 设置联系人排序方式（记住选择）
+  async function setSortMode(mode) {
+    sortMode.value = mode
+    await db.setSetting('sortMode', mode)
   }
 
   // 切换网格模式
@@ -145,6 +155,7 @@ export const useContactStore = defineStore('contacts', () => {
     showArchived,
     compactMode,
     gridMode,
+    sortMode,
     activeContacts,
     archivedContacts,
     sortedActiveContacts,
@@ -152,6 +163,7 @@ export const useContactStore = defineStore('contacts', () => {
     init,
     toggleCompactMode,
     toggleGridMode,
+    setSortMode,
     addContact,
     updateContact,
     deleteContact,
