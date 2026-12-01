@@ -11,17 +11,40 @@ export const useMessageStore = defineStore('messages', () => {
   const filterActiveContacts = ref(false) // 新增：只显示活跃联系人（未归档）的消息
   const filterYear = ref('')
   const filterMonth = ref('')
+  // 单人过滤（点击消息里的人名后只看这个人）：显示名 + 号码数字串 + 名称
+  const filterPersonLabel = ref('')
+  const filterPersonDigits = ref('')
+  const filterPersonName = ref('')
 
   // 可用的消息渠道
   const channels = ['短信', '微信', 'WhatsApp', 'Telegram', 'Email', '其他']
+
+  // 提取数字串，用于比对导入短信里的号码
+  function digitsOf(str) {
+    return (str || '').replace(/\D/g, '')
+  }
 
   // 计算属性：过滤后的消息
   const filteredMessages = computed(() => {
     let result = [...messages.value]
 
-    // 按联系人过滤
-    if (filterContact.value) {
-      result = result.filter(m => m.contactId === filterContact.value)
+    // 按联系人过滤（单人过滤时同时用 contactId 与号码匹配，兼顾导入短信没有 contactId 的情况）
+    if (filterContact.value || filterPersonDigits.value || filterPersonName.value) {
+      const contactId = filterContact.value
+      const personDigits = filterPersonDigits.value
+      const personName = filterPersonName.value
+      result = result.filter(m => {
+        if (contactId && m.contactId === contactId) return true
+        if (personDigits) {
+          const msgDigits = digitsOf(m.contactName) || digitsOf(m.sourceAddress)
+          if (msgDigits.length >= 7) {
+            return msgDigits.includes(personDigits) || personDigits.includes(msgDigits)
+          }
+        }
+        // 号码不足 7 位（如 10086 这类服务号）时退化为按原始名称精确匹配
+        if (personName) return (m.contactName || '') === personName
+        return false
+      })
     }
 
     // 按渠道过滤
@@ -140,9 +163,28 @@ export const useMessageStore = defineStore('messages', () => {
     if (month !== undefined) filterMonth.value = month
   }
 
+  // 单人过滤：只看某一个人的所有消息
+  function setPersonFilter({ contactId = '', label = '', digits = '', name = '' } = {}) {
+    filterContact.value = contactId
+    filterPersonLabel.value = label
+    filterPersonDigits.value = digits
+    filterPersonName.value = name
+  }
+
+  // 清除单人过滤
+  function clearPersonFilter() {
+    filterContact.value = ''
+    filterPersonLabel.value = ''
+    filterPersonDigits.value = ''
+    filterPersonName.value = ''
+  }
+
   // 清除过滤器
   function clearFilters() {
     filterContact.value = ''
+    filterPersonLabel.value = ''
+    filterPersonDigits.value = ''
+    filterPersonName.value = ''
     filterChannel.value = ''
     searchQuery.value = ''
     filterActiveContacts.value = false
@@ -164,6 +206,9 @@ export const useMessageStore = defineStore('messages', () => {
     filterActiveContacts,
     filterYear,
     filterMonth,
+    filterPersonLabel,
+    filterPersonDigits,
+    filterPersonName,
     channels,
     filteredMessages,
     groupedMessages,
@@ -174,6 +219,8 @@ export const useMessageStore = defineStore('messages', () => {
     getMessagesByContact,
     getMessagesByChannel,
     setFilters,
+    setPersonFilter,
+    clearPersonFilter,
     clearFilters,
     toggleActiveContactsFilter
   }

@@ -36,8 +36,19 @@
             {{ contact.name }} {{ contact.phone ? `(${contact.phone})` : '' }}
           </div>
         </div>
-        <button v-if="messageStore.filterContact" class="btn-icon clear-btn" @click="clearContactFilter">&times;</button>
+        <button
+          v-if="messageStore.filterContact || messageStore.filterPersonDigits || messageStore.filterPersonName"
+          class="btn-icon clear-btn"
+          title="取消只看该人"
+          @click="clearPersonFilter"
+        >&times;</button>
       </div>
+
+      <span v-if="personFilterActive" class="person-filter-chip" :title="personFilterTitle">
+        只看：{{ messageStore.filterPersonLabel || '该联系人' }}
+        <span class="person-filter-count">共 {{ messageStore.filteredMessages.length }} 条</span>
+        <button class="chip-close" title="取消只看该人" @click="clearPersonFilter">&times;</button>
+      </span>
 
       <select v-model="messageStore.filterChannel" @change="onFilterChange">
         <option value="">所有渠道</option>
@@ -146,14 +157,13 @@
         <template v-if="conversationMode">
           <div v-for="group in conversationGroups" :key="group.date + '-' + (group.contactId || group.contactName)" class="conversation-group">
             <div class="conversation-header">
-              <router-link 
-                v-if="group.contactId" 
-                :to="`/contact/${group.contactId}`"
-                class="conversation-contact-link"
+              <button
+                class="conversation-contact-link contact-name-btn"
+                :title="'点击只看这个人的消息'"
+                @click="filterByPerson(group)"
               >
                 {{ group.contactName }}
-              </router-link>
-              <span v-else class="conversation-contact-name">{{ group.contactName }}</span>
+              </button>
               <span class="conversation-date">{{ group.dateLabel }}</span>
             </div>
             
@@ -188,15 +198,13 @@
                     <span class="direction-badge" :class="msg.direction">
                       {{ msg.direction === 'sent' ? '发送' : '接收' }}
                     </span>
-                    <router-link 
-                      v-if="msg.contactId" 
-                      :to="`/contact/${msg.contactId}`"
-                      class="contact-link"
-                      :title="getContactDetails(msg)"
+                    <button
+                      class="contact-link contact-name-btn"
+                      :title="getContactDetails(msg) + '\n点击只看这个人的消息'"
+                      @click="filterByPerson(msg)"
                     >
                       {{ msg.contactName || '未知联系人' }}
-                    </router-link>
-                    <span v-else class="contact-link" :title="getContactDetails(msg)">{{ msg.contactName || '未知联系人' }}</span>
+                    </button>
                     <!-- 活跃联系人匹配详情 -->
                     <span v-if="messageStore.filterActiveContacts && getMatchedContact(msg)" class="contact-match-info">
                       → {{ getMatchedContact(msg).name }} ({{ getMatchedContact(msg).phone }})
@@ -287,9 +295,22 @@ const availableMonths = computed(() => {
 })
 
 const hasActiveFilters = computed(() =>
-  messageStore.filterContact || messageStore.filterChannel || messageStore.searchQuery ||
+  messageStore.filterContact || messageStore.filterPersonDigits || messageStore.filterPersonName ||
+  messageStore.filterChannel || messageStore.searchQuery ||
   messageStore.filterActiveContacts || messageStore.filterYear || messageStore.filterMonth
 )
+
+// 单人过滤是否生效（点击人名后只看这一个人）
+const personFilterActive = computed(() =>
+  Boolean(messageStore.filterContact || messageStore.filterPersonDigits || messageStore.filterPersonName)
+)
+
+const personFilterTitle = computed(() => {
+  const label = messageStore.filterPersonLabel || '该联系人'
+  return messageStore.filterPersonDigits
+    ? `${label}（${messageStore.filterPersonDigits}）的全部消息`
+    : `${label} 的全部消息`
+})
 
 // 对话模式状态
 const conversationMode = ref(false)
@@ -1631,19 +1652,61 @@ function onContactFilterInput() {
 }
 
 function selectContact(contactId) {
-  messageStore.filterContact = contactId
   const contact = contacts.value.find(c => c._id === contactId)
-  if (contact) {
-    contactFilterQuery.value = contact.name
-  }
+  filterByPerson({ contactId, contactName: contact?.name, sourceAddress: contact?.phone })
   showContactDropdown.value = false
   displayCount.value = PAGE_SIZE
 }
 
-function clearContactFilter() {
-  messageStore.filterContact = ''
+// 单人过滤：把列表收窄到“这一个人”的全部消息（contactId 或号码任一命中即可）
+function scrollToTop() {
+  if (listRef.value) listRef.value.scrollTop = 0
+}
+
+function filterByPerson(source) {
+  const digitsOf = (str) => (str || '').replace(/\D/g, '')
+
+  // 1) 优先用已有 contactId
+  let contact = source?.contactId ? contacts.value.find(c => c._id === source.contactId) : null
+
+  // 2) 没有 contactId 时按号码反查联系人
+  let digits = digitsOf(source?.sourceAddress) || digitsOf(source?.contactName)
+  if (digits.length < 7) digits = ''
+  if (!contact && digits) {
+    contact = contacts.value.find(c => {
+      const cp = digitsOf(c.phone)
+      if (cp.length < 7) return false
+      return cp.includes(digits) || digits.includes(cp)
+    })
+  }
+  if (contact) {
+    const cp = digitsOf(contact.phone)
+    if (cp.length >= 7) digits = cp
+  }
+
+  const label = contact?.name || source?.contactName || (digits ? digits : '未知联系人')
+  // 号码不足 7 位且没有对应联系人时（如 10086），退化为按原始名称匹配
+  const nameFallback = (!contact && !digits) ? (source?.contactName || '') : ''
+  messageStore.setPersonFilter({
+    contactId: contact?._id || '',
+    label,
+    digits,
+    name: nameFallback
+  })
+  contactFilterQuery.value = label
+  showContactDropdown.value = false
+  displayCount.value = PAGE_SIZE
+  scrollToTop()
+}
+
+function clearPersonFilter() {
+  messageStore.clearPersonFilter()
   contactFilterQuery.value = ''
   displayCount.value = PAGE_SIZE
+}
+
+function clearContactFilter() {
+  clearPersonFilter()
 }
 
 function clearFilters() {
@@ -1950,6 +2013,55 @@ async function deleteMessage(msg) {
 
 .contact-link:hover {
   text-decoration: underline;
+}
+
+/* 人名按钮：点击后把列表收窄到这个人的消息 */
+.contact-name-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  color: var(--primary);
+  font-weight: 500;
+  text-align: left;
+}
+
+.contact-name-btn:hover {
+  text-decoration: underline;
+}
+
+/* 单人过滤提示条 */
+.person-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.person-filter-count {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.chip-close {
+  background: none;
+  border: none;
+  color: var(--primary);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.chip-close:hover {
+  color: var(--text);
 }
 
 .contact-match-info {
