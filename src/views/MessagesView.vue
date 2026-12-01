@@ -28,13 +28,18 @@
         />
         <div v-if="showContactDropdown && filteredContacts.length > 0" class="contact-dropdown">
           <div
-            v-for="contact in filteredContacts"
-            :key="contact._id"
+            v-for="person in filteredContacts"
+            :key="person.key"
             class="contact-option"
-            @click="selectContact(contact._id)"
+            @click="selectPerson(person)"
           >
-            {{ contact.name }} {{ contact.phone ? `(${contact.phone})` : '' }}
+            <span class="contact-option-name">{{ person.name }}</span>
+            <span v-if="person.phone && person.phone !== person.name" class="contact-option-phone">{{ person.phone }}</span>
+            <span class="contact-option-count">{{ person.count }} 条</span>
           </div>
+        </div>
+        <div v-else-if="showContactDropdown" class="contact-dropdown contact-dropdown-empty">
+          {{ peopleWithMessages.length ? '没有匹配的联系人' : '当前过滤条件下没有联系人收发过消息' }}
         </div>
         <button
           v-if="messageStore.filterContact || messageStore.filterPersonDigits || messageStore.filterPersonName"
@@ -254,17 +259,94 @@ const PAGE_SIZE = 100
 const contactFilterQuery = ref('')
 const showContactDropdown = ref(false)
 
-// 过滤后的联系人列表
-const filteredContacts = computed(() => {
-  if (!contactFilterQuery.value.trim()) {
-    return contacts.value.slice(0, 10) // 默认显示前10个
+// 号码比对：只留数字，且至少 7 位才算有效号码（避免短号误配）
+function digitsOnly(str) {
+  return (str || '').replace(/\D/g, '')
+}
+
+function findContactByDigits(digits) {
+  if (!digits || digits.length < 7) return null
+  return contacts.value.find(c => {
+    const cp = digitsOnly(c.phone)
+    if (cp.length < 7) return false
+    return cp.includes(digits) || digits.includes(cp)
+  }) || null
+}
+
+// 当前过滤条件（渠道/年份/月份）下，真正收发过消息的人
+// 同一个人可能既有带 contactId 的消息、也有只带号码的导入短信，这里统一归并成一个人
+const peopleWithMessages = computed(() => {
+  const channel = messageStore.filterChannel
+  const year = messageStore.filterYear
+  const month = messageStore.filterMonth
+  const byKey = new Map()
+
+  for (const m of messageStore.messages) {
+    if (channel && m.channel !== channel) continue
+    if (year || month) {
+      const d = new Date(m.timestamp)
+      if (isNaN(d.getTime())) continue
+      if (year && d.getFullYear().toString() !== year) continue
+      if (month && String(d.getMonth() + 1).padStart(2, '0') !== month) continue
+    }
+
+    const digits = digitsOnly(m.contactName) || digitsOnly(m.sourceAddress)
+    const contact = m.contactId
+      ? contacts.value.find(c => c._id === m.contactId)
+      : findContactByDigits(digits)
+
+    let key
+    let name
+    let phone = ''
+    let personDigits = digits
+    if (contact) {
+      key = `id:${contact._id}`
+      name = contact.name || '未命名联系人'
+      phone = contact.phone || ''
+      personDigits = digitsOnly(contact.phone) || digits
+    } else if (digits.length >= 7) {
+      key = `tel:${digits}`
+      name = m.contactName || digits
+      phone = digits
+    } else {
+      const rawName = m.contactName || '未知联系人'
+      key = `name:${rawName}`
+      name = rawName
+    }
+
+    const person = byKey.get(key)
+    if (person) {
+      person.count += 1
+      if (m.timestamp > person.lastTimestamp) person.lastTimestamp = m.timestamp || ''
+    } else {
+      byKey.set(key, {
+        key,
+        contactId: contact?._id || '',
+        name,
+        phone,
+        digits: personDigits,
+        count: 1,
+        lastTimestamp: m.timestamp || ''
+      })
+    }
   }
-  const query = contactFilterQuery.value.toLowerCase()
-  return contacts.value.filter(c =>
-    c.name?.toLowerCase().includes(query) ||
-    c.phone?.includes(query) ||
-    c.email?.toLowerCase().includes(query)
-  ).slice(0, 20) // 最多显示20个
+
+  return Array.from(byKey.values())
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-CN'))
+})
+
+// 联系人下拉：只列当前过滤条件下有消息来往的人，再按输入的关键字筛
+const filteredContacts = computed(() => {
+  const list = peopleWithMessages.value
+  const query = contactFilterQuery.value.trim().toLowerCase()
+  const matched = query
+    ? list.filter(p =>
+        p.name?.toLowerCase().includes(query) ||
+        (p.phone && p.phone.includes(query)) ||
+        (p.digits && p.digits.includes(query))
+      )
+    : list
+  return matched.slice(0, 20) // 最多显示20个
 })
 
 // 获取消息中所有年份
@@ -1651,9 +1733,14 @@ function onContactFilterInput() {
   showContactDropdown.value = true
 }
 
-function selectContact(contactId) {
-  const contact = contacts.value.find(c => c._id === contactId)
-  filterByPerson({ contactId, contactName: contact?.name, sourceAddress: contact?.phone })
+// 从下拉里选一个人：直接收窄到他的消息
+function selectPerson(person) {
+  filterByPerson({
+    contactId: person.contactId,
+    contactName: person.name,
+    sourceAddress: person.phone
+  })
+  contactFilterQuery.value = person.name
   showContactDropdown.value = false
   displayCount.value = PAGE_SIZE
 }
@@ -1664,23 +1751,15 @@ function scrollToTop() {
 }
 
 function filterByPerson(source) {
-  const digitsOf = (str) => (str || '').replace(/\D/g, '')
-
   // 1) 优先用已有 contactId
   let contact = source?.contactId ? contacts.value.find(c => c._id === source.contactId) : null
 
   // 2) 没有 contactId 时按号码反查联系人
-  let digits = digitsOf(source?.sourceAddress) || digitsOf(source?.contactName)
+  let digits = digitsOnly(source?.sourceAddress) || digitsOnly(source?.contactName)
   if (digits.length < 7) digits = ''
-  if (!contact && digits) {
-    contact = contacts.value.find(c => {
-      const cp = digitsOf(c.phone)
-      if (cp.length < 7) return false
-      return cp.includes(digits) || digits.includes(cp)
-    })
-  }
+  if (!contact) contact = findContactByDigits(digits)
   if (contact) {
-    const cp = digitsOf(contact.phone)
+    const cp = digitsOnly(contact.phone)
     if (cp.length >= 7) digits = cp
   }
 
@@ -1802,10 +1881,41 @@ async function deleteMessage(msg) {
 }
 
 .contact-option {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   padding: 10px 12px;
   cursor: pointer;
   font-size: 14px;
   border-bottom: 1px solid var(--border);
+}
+
+.contact-option-name {
+  font-weight: 500;
+  color: var(--text);
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contact-option-phone {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: monospace;
+}
+
+.contact-option-count {
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.contact-dropdown-empty {
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--text-secondary);
 }
 
 .contact-option:last-child {
